@@ -235,8 +235,25 @@ describe("ToolStateValidationService", () => {
     service = new ToolStateValidationService(makeMockRegistry(TOOL_ID, TOOL_PARAMS));
   });
 
+  // read1 is a required data input, so it must be connected for the step to be valid.
   const STEP_PREFIX =
-    "class: GalaxyWorkflow\ninputs: {}\noutputs: {}\nsteps:\n" + `  step1:\n    tool_id: ${TOOL_ID}\n    state:\n`;
+    "class: GalaxyWorkflow\ninputs:\n  reads: data\noutputs: {}\nsteps:\n" +
+    `  step1:\n    tool_id: ${TOOL_ID}\n    in:\n      read1: reads\n    state:\n`;
+
+  it("warns at the state key about a required data input that is not connected", async () => {
+    const doc = createFormat2WorkflowDocument(
+      "class: GalaxyWorkflow\ninputs: {}\noutputs: {}\nsteps:\n" +
+        `  step1:\n    tool_id: ${TOOL_ID}\n    state:\n      alignment_type: local\n`
+    );
+    const diagnostics = await service.doValidation(doc);
+
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0].message).toBe("Required input 'read1' is not set or connected.");
+    expect(diagnostics[0].severity).toBe(2); // DiagnosticSeverity.Warning = 2
+    // The `state` key on line 6, not the unrelated `alignment_type` parameter inside it.
+    expect(diagnostics[0].range.start).toEqual({ line: 6, character: 4 });
+    expect(diagnostics[0].range.end).toEqual({ line: 6, character: 9 });
+  });
 
   // ---------------------------------------------------------------------------
   // Tool not cached

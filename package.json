@@ -462,9 +462,9 @@
       "esbuild"
     ],
     "overrides": {
-      "@galaxy-tool-util/core": "1.9.0",
-      "@galaxy-tool-util/schema": "1.9.0",
-      "@galaxy-tool-util/search": "1.9.0"
+      "@galaxy-tool-util/core": "1.15.0",
+      "@galaxy-tool-util/schema": "1.15.0",
+      "@galaxy-tool-util/search": "1.15.0"
     }
   },
   "__metadata": {

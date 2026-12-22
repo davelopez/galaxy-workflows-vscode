@@ -73,6 +73,33 @@ describe("mapToolStateDiagnosticsToLSP", () => {
     expect(diags[0].message).toContain("sensitive");
   });
 
+  it("maps a missing required parameter to a Warning at the given missing range, naming it with '|'", () => {
+    const raw: ToolStateDiagnostic[] = [{ path: "single_paired.in1", message: "is missing", severity: "error" }];
+    const diags = mapToolStateDiagnosticsToLSP(raw, resolver, RANGE);
+    expect(diags).toHaveLength(1);
+    expect(diags[0].severity).toBe(DiagnosticSeverity.Warning);
+    expect(diags[0].message).toBe("Required input 'single_paired|in1' is not set or connected.");
+    expect(diags[0].range).toBe(RANGE);
+  });
+
+  it("reads the missing parameter from the message when the native validator gives no path", () => {
+    const raw: ToolStateDiagnostic[] = [
+      { path: "", message: "read1: is missing", severity: "error" },
+      { path: "", message: "read2: is missing", severity: "error" },
+    ];
+    const diags = mapToolStateDiagnosticsToLSP(raw, resolver, RANGE);
+    expect(diags.map((d) => d.message)).toEqual([
+      "Required input 'read1' is not set or connected.",
+      "Required input 'read2' is not set or connected.",
+    ]);
+  });
+
+  it("falls back to the key range for a missing parameter when no missing range is given", () => {
+    const raw: ToolStateDiagnostic[] = [{ path: "read1", message: "is missing", severity: "error" }];
+    const diags = mapToolStateDiagnosticsToLSP(raw, resolver);
+    expect(diags[0].range).toBe(KEY_RANGE);
+  });
+
   it("uses leaf key as parameter name in messages", () => {
     const raw: ToolStateDiagnostic[] = [
       { path: "section.subsection.leaf_key", message: "leaf_key is unexpected", severity: "warning" },

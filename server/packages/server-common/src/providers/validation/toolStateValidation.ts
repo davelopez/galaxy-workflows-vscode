@@ -59,7 +59,9 @@ export async function runObjectStateValidationLoop(
     const rawDiags = await validator(toolId, toolVersion, stateValueNode, stepNode, stateKey);
     const resolver = (path: string, target: "key" | "value"): Range | undefined =>
       dotPathToAstRange(stateValueNode, path, nodeManager, target);
-    result.push(...mapToolStateDiagnosticsToLSP(rawDiags, resolver));
+    const stateKeyNode = stepNode.properties.find((p) => p.keyNode.value === stateKey)?.keyNode;
+    const missingRange = stateKeyNode ? nodeManager.getNodeRange(stateKeyNode) : undefined;
+    result.push(...mapToolStateDiagnosticsToLSP(rawDiags, resolver, missingRange));
   }
 
   return result;
