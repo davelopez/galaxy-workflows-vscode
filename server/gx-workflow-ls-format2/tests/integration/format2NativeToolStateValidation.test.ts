@@ -190,6 +190,9 @@ describe("format2 native tool_state with a connected required param (gap 3)", ()
         `  step1:\n    tool_id: ${DATA_TOOL_ID}\n    tool_state: {}\n`
     );
     const diagnostics = await service.doValidation(doc);
-    expect(diagnostics.some((d) => d.message.includes("read1"))).toBe(true);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0].message).toBe("Required input 'read1' is not set or connected.");
+    expect(diagnostics[0].severity).toBe(2); // DiagnosticSeverity.Warning = 2
+    expect(diagnostics[0].range.start).toEqual({ line: 6, character: 4 }); // the `tool_state` key
   });
 });

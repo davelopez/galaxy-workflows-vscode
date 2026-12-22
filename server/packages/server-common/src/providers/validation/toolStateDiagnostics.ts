@@ -44,19 +44,34 @@ export function buildCacheMissDiagnostic(toolId: string, hasFailed: boolean, ran
  * - Format2 provides a YAML-AST walker.
  * - Native object pass provides the same walker (JSON AST, same interface).
  * - Native string pass returns the whole string node range for every path.
+ *
+ * A required parameter that is neither set nor connected has no node of its own,
+ * so it is reported at `missingRange` (the step's state key) when given.
  */
 export function mapToolStateDiagnosticsToLSP(
   rawDiags: ToolStateDiagnostic[],
-  resolveRange: (path: string, target: "key" | "value") => Range
+  resolveRange: (path: string, target: "key" | "value") => Range,
+  missingRange?: Range
 ): Diagnostic[] {
+  const result: Diagnostic[] = [];
   const groups = new Map<string, ToolStateDiagnostic[]>();
   for (const d of rawDiags) {
+    const missingPath = getMissingParamPath(d);
+    if (missingPath) {
+      // Galaxy writes nested parameter paths with "|", which is also how they are
+      // connected in a Format2 `in:` block.
+      result.push({
+        message: `Required input '${missingPath.split(".").join("|")}' is not set or connected.`,
+        range: missingRange ?? resolveRange(d.path, "key"),
+        severity: DiagnosticSeverity.Warning,
+      });
+      continue;
+    }
     const bucket = groups.get(d.path) ?? [];
     bucket.push(d);
     groups.set(d.path, bucket);
   }
 
-  const result: Diagnostic[] = [];
   for (const [path, diags] of groups) {
     if (diags.some((d) => d.message.includes("is unexpected"))) {
       const leafKey = path.split(".").at(-1) ?? path;
@@ -91,4 +106,16 @@ export function mapToolStateDiagnosticsToLSP(
     }
   }
   return result;
+}
+
+/**
+ * Returns the path of the required parameter a diagnostic reports as missing, or
+ * undefined for any other diagnostic. The format2 validator puts the parameter in
+ * `path` ("is missing"); the native one leaves `path` empty and names it in the
+ * message ("read1: is missing").
+ */
+function getMissingParamPath(d: ToolStateDiagnostic): string | undefined {
+  if (d.path && d.message === "is missing") return d.path;
+  if (!d.path) return d.message.match(/^(\S+): is missing$/)?.[1];
+  return undefined;
 }
