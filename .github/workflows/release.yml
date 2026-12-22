@@ -1,46 +1,82 @@
+# Creates a draft release from a tag with the name "v[major].[minor].[patch]" and publishes the extension
+# to Open-VSX and the VS Code Marketplace.
+# It can also be run manually for an existing tag, for example to finish a release whose publishing failed.
+
 name: Publish Release
 
 on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish (e.g. v0.6.0)"
+        required: true
+
+env:
+  VSCE_VERSION: "4.1.1"
+  OVSX_VERSION: "1.5.0"
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  prepare_release:
-    name: Prepare Release
+  release:
+    name: Publish Release
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    permissions:
+      contents: write # create the draft release
+      id-token: write # Trusted Publishing to the VS Code Marketplace
 
-      - name: Get version from tag
-        id: get_version
-        uses: jannemattila/get-version-from-tag@v3
+    steps:
+      - name: Check release tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a release tag like v1.2.3"
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 21
+          node-version: 24
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - run: pnpm install --frozen-lockfile
 
+      # Everything the extension needs is bundled, so vsce doesn't have to list dependencies
+      # (it would run `npm list`, which fails on a pnpm node_modules).
       - name: Package Extension
         id: packageExtension
-        uses: HaaLeo/publish-vscode-extension@v1
-        with:
-          pat: stub
-          dryRun: true
+        run: |
+          version="${TAG#v}"
+          vsix="$GITHUB_WORKSPACE/galaxy-workflows-$version.vsix"
+          npx --yes "@vscode/vsce@$VSCE_VERSION" package --no-dependencies --out "$vsix"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "vsixPath=$vsix" >> "$GITHUB_OUTPUT"
+
+      # On a manual re-run the release may already exist and be published: leave it alone.
+      - name: Check for an existing release
+        id: existing_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Create Draft Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: ${{ steps.existing_release.outputs.exists != 'true' }}
+        uses: softprops/action-gh-release@v3
         with:
-          name: Release ${{ github.ref }}
+          tag_name: ${{ env.TAG }}
+          name: Release ${{ env.TAG }}
           body: |
             The Galaxy Workflows Extension is available at:
             - [Open VSX Registry](https://open-vsx.org/extension/davelopez/galaxy-workflows)
@@ -48,40 +84,25 @@ jobs:
 
             You can also manually install the extension by downloading the VSIX package included in this release and then running:
             ```
-            code --install-extension galaxy-workflows-${{ steps.get_version.outputs.version }}.vsix
+            code --install-extension galaxy-workflows-${{ steps.packageExtension.outputs.version }}.vsix
             ```
           draft: true
           prerelease: false
           generate_release_notes: true
           files: ${{ steps.packageExtension.outputs.vsixPath }}
-    outputs:
-      release_version: ${{ steps.get_version.outputs.version }}
-      release_upload_url: ${{ steps.create_release.outputs.upload_url }}
-      vsixPath: ${{ steps.packageExtension.outputs.vsixPath }}
 
-  publish_release:
-    name: Publish extension to Open-VSX and VSCode Marketplace
-    needs: prepare_release
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 21
-
-      - name: Publish to Visual Studio Marketplace
-        uses: HaaLeo/publish-vscode-extension@v1
-        with:
-          pat: ${{ secrets.VS_MARKETPLACE_TOKEN }}
-          registryUrl: https://marketplace.visualstudio.com
-          extensionFile: ${{ needs.prepare_release.outputs.vsixPath}}
-
+      # Each store is tried even if the other one failed.
       - name: Publish to Open VSX Registry
-        uses: HaaLeo/publish-vscode-extension@v1
-        id: publishToOpenVSX
-        with:
-          pat: ${{ secrets.OPEN_VSX_TOKEN }}
-          extensionFile: ${{ needs.prepare_release.outputs.vsixPath}}
+        if: ${{ !cancelled() && steps.packageExtension.outcome == 'success' }}
+        run: npx --yes "ovsx@$OVSX_VERSION" publish --packagePath "$VSIX_PATH" --skip-duplicate
+        env:
+          OVSX_PAT: ${{ secrets.OPEN_VSX_TOKEN }}
+          VSIX_PATH: ${{ steps.packageExtension.outputs.vsixPath }}
+
+      # Uses Marketplace Trusted Publishing (GitHub OIDC), so no token is stored.
+      # The publisher's Trusted Publishing policy names this workflow file (release.yml).
+      - name: Publish to Visual Studio Marketplace
+        if: ${{ !cancelled() && steps.packageExtension.outcome == 'success' }}
+        run: npx --yes "@vscode/vsce@$VSCE_VERSION" publish --oidc --packagePath "$VSIX_PATH" --skip-duplicate
+        env:
+          VSIX_PATH: ${{ steps.packageExtension.outputs.vsixPath }}

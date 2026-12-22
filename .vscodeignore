@@ -16,9 +16,13 @@
 **/out/**
 **/package-lock.json
 **/package.json
+**/populateTestCache.js
 **/tsconfig.json
 docs/**
 images/**
+pnpm-lock.yaml
+pnpm-workspace.yaml
+scripts/**
 src/**
 test-data/**
 
